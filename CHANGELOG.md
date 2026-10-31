@@ -14,6 +14,10 @@ All notable changes to SkillBench will be documented in this file. The project f
 - Scheduled Dependabot version-update pull requests are disabled; dependency upgrades now follow manual release review.
 - The publish workflow can release a validated version bump from `main`, verify the npm registry and installed CLI, then create a tag and GitHub Release pointing at that exact commit. Tag-triggered runs remain idempotent.
 
+### Fixed
+
+- Update Zod and the locked brace-expansion dependencies to patched versions to resolve production dependency denial-of-service advisories.
+
 ## 1.0.0 — 2026-08-12
 
 ### Added
