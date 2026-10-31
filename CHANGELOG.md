@@ -4,7 +4,7 @@ All notable changes to SkillBench will be documented in this file. The project f
 
 ## Unreleased
 
-## 1.1.0 — 2026-09-29
+## 1.1.0 — 2026-10-31
 
 ### Improved
 
