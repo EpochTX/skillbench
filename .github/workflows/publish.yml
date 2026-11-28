@@ -102,10 +102,13 @@ jobs:
       - name: Verify published package
         if: steps.release.outputs.eligible == 'true'
         shell: bash
+        env:
+          PACKAGE_NAME: ${{ steps.release.outputs.package }}
+          PACKAGE_VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          package='${{ steps.release.outputs.package }}'
-          version='${{ steps.release.outputs.version }}'
+          package="$PACKAGE_NAME"
+          version="$PACKAGE_VERSION"
           expected_repo='"git+https://github.com/EpochTX/skillbench.git"'
           for attempt in 1 2 3 4 5; do
             if [[ "$(npm view "$package@$version" version --json 2>/dev/null || true)" == "\"$version\"" ]]; then
@@ -118,10 +121,13 @@ jobs:
       - name: Verify installed registry CLI
         if: steps.release.outputs.eligible == 'true'
         shell: bash
+        env:
+          PACKAGE_NAME: ${{ steps.release.outputs.package }}
+          PACKAGE_VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          package='${{ steps.release.outputs.package }}'
-          version='${{ steps.release.outputs.version }}'
+          package="$PACKAGE_NAME"
+          version="$PACKAGE_VERSION"
           consumer="$(mktemp -d)"
           trap 'rm -rf "$consumer"' EXIT
           cd "$consumer"
@@ -131,15 +137,16 @@ jobs:
           [[ "$version_output" == *"$version"* ]]
           printf '# Agent Instructions\n\nKeep changes scoped, deterministic, and reviewable.\n' > SKILL.md
           ./node_modules/.bin/skillbench scan SKILL.md --format json --output report.json
-          node --input-type=module -e "import fs from 'node:fs'; const report=JSON.parse(fs.readFileSync('report.json','utf8')); if (report.tool?.version !== '$version') process.exit(1);"
+          node --input-type=module -e 'import fs from "node:fs"; const report = JSON.parse(fs.readFileSync("report.json", "utf8")); if (report.tool?.version !== process.env.PACKAGE_VERSION) process.exit(1);'
       - name: Create version tag and GitHub release
         if: steps.release.outputs.eligible == 'true'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PACKAGE_VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          version='${{ steps.release.outputs.version }}'
+          version="$PACKAGE_VERSION"
           tag="v$version"
           release_sha="$GITHUB_SHA"
           existing_sha=''
@@ -207,19 +214,23 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: Verify published package
         shell: bash
+        env:
+          PACKAGE_NAME: ${{ steps.release.outputs.package }}
+          PACKAGE_VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          package='${{ steps.release.outputs.package }}'
-          version='${{ steps.release.outputs.version }}'
+          package="$PACKAGE_NAME"
+          version="$PACKAGE_VERSION"
           [[ "$(npm view "$package@$version" version --json)" == "\"$version\"" ]]
           [[ "$(npm view "$package@$version" repository.url --json)" == '"git+https://github.com/EpochTX/skillbench.git"' ]]
       - name: Create GitHub release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PACKAGE_VERSION: ${{ steps.release.outputs.version }}
         run: |
           set -euo pipefail
-          version='${{ steps.release.outputs.version }}'
+          version="$PACKAGE_VERSION"
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --target "$GITHUB_SHA" --title "SkillBench v$version" --generate-notes
           fi

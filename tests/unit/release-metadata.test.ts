@@ -27,11 +27,13 @@ describe('release metadata', () => {
     const englishReadme = read('README_EN.md');
     const demo = read('docs/demo.svg');
     const changelog = read('CHANGELOG.md');
+    const sarifExample = read('examples/github-actions/skillbench-sarif.yml');
 
     expect(chineseReadme).toContain(`version-${VERSION}`);
     expect(englishReadme).toContain(`version-${VERSION}`);
     expect(demo).toContain(`SkillBench ${VERSION}`);
     expect(changelog).toContain(`## ${VERSION} —`);
+    expect(sarifExample).toContain(`skillbench-ai@${VERSION}`);
   });
 
   it('keeps canonical repository and release checks configured', () => {

@@ -2,6 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 
 import { describe, expect, it } from 'vitest';
+import YAML from 'yaml';
 
 const root = path.resolve(import.meta.dirname, '../..');
 const workflowDirectory = path.join(root, '.github', 'workflows');
@@ -54,6 +55,33 @@ describe('workflow supply-chain policy', () => {
         disabledCredentialCount,
         `${filePath} must disable checkout credential persistence`,
       ).toBe(checkoutCount);
+    }
+  });
+
+  it('declares explicit permissions and avoids ${{ ... }} interpolation inside run: scripts', () => {
+    for (const filePath of [
+      ...workflowPaths,
+      'examples/github-actions/skillbench-sarif.yml',
+    ]) {
+      const parsed = YAML.parse(read(filePath)) as {
+        permissions?: Record<string, string>;
+        jobs?: Record<string, { steps?: { name?: string; run?: string }[] }>;
+      };
+      expect(
+        parsed.permissions,
+        `${filePath} must declare top-level permissions`,
+      ).toBeDefined();
+
+      for (const [jobName, job] of Object.entries(parsed.jobs ?? {})) {
+        for (const step of job.steps ?? []) {
+          if (typeof step.run === 'string') {
+            expect(
+              step.run,
+              `${filePath} job "${jobName}" step "${step.name ?? step.run}" must pass GitHub expressions via env: instead of interpolating inside run:`,
+            ).not.toContain('${{');
+          }
+        }
+      }
     }
   });
 });
