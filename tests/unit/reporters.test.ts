@@ -138,4 +138,43 @@ describe('machine reporters', () => {
     expect(rendered).toContain('file=dir/a%2Cb%3Ac.md');
     expect(rendered).toContain('Percent 100%25%0Anext Remediation: Fix%0Dnow');
   });
+
+  it('omits invalid inverted endLine regions and redacts raw secrets in custom reports', () => {
+    const baseIssue = report.issues[0];
+    if (!baseIssue) throw new Error('Expected reporter fixture issue.');
+    const rawSecret = 'ghp_1234567890abcdefghijklmnopqrstuv';
+    const customReport: AnalysisReport = {
+      ...report,
+      issues: [
+        {
+          ...baseIssue,
+          line: 15,
+          endLine: 10,
+          message: `Found token ${rawSecret}`,
+          evidence: rawSecret,
+        },
+      ],
+    };
+
+    const sarifText = new SarifReporter().render(customReport);
+    expect(sarifText).not.toContain(rawSecret);
+    const parsedSarif = JSON.parse(sarifText) as {
+      runs: {
+        results: {
+          locations: {
+            physicalLocation: { region: { startLine: number; endLine?: number } };
+          }[];
+        }[];
+      }[];
+    };
+    const region =
+      parsedSarif.runs[0]?.results[0]?.locations[0]?.physicalLocation.region;
+    expect(region?.startLine).toBe(15);
+    expect(region?.endLine).toBeUndefined();
+
+    const ghText = new GitHubReporter().render(customReport);
+    expect(ghText).not.toContain(rawSecret);
+    expect(ghText).toContain('line=15');
+    expect(ghText).not.toContain('endLine=');
+  });
 });

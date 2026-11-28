@@ -87,19 +87,33 @@ export function calculateScore(
     }),
   ) as Record<Category, CategoryScore>;
 
-  const totalWeight = Object.values(weights).reduce((sum, value) => sum + value, 0);
+  for (const category of categories) {
+    const weight = weights[category];
+    if (!Number.isFinite(weight) || weight < 0) {
+      throw new RangeError(
+        `Score weight for ${category} must be a finite non-negative number.`,
+      );
+    }
+  }
+  const totalWeight = categories.reduce((sum, category) => sum + weights[category], 0);
+  if (totalWeight <= 0) {
+    throw new RangeError(
+      'At least one category score weight must be greater than zero.',
+    );
+  }
   const weightedOverall = categories.reduce(
     (sum, category) =>
       sum + categoryScores[category].score * (weights[category] / totalWeight),
     0,
   );
+  const roundedOverall = round(weightedOverall, 1);
 
   const criticalCount = issues.filter((issue) => issue.severity === 'critical').length;
   const capPolicy = scoringPolicy.criticalCaps.find(
     (entry) => criticalCount >= entry.minimumCount,
   );
   const cap =
-    capPolicy && weightedOverall > capPolicy.maximum
+    capPolicy && roundedOverall > capPolicy.maximum
       ? {
           maximum: capPolicy.maximum,
           reason: `${criticalCount} critical issue${criticalCount === 1 ? '' : 's'} require an overall score gate.`,
@@ -107,7 +121,7 @@ export function calculateScore(
       : undefined;
 
   return {
-    overall: round(cap ? Math.min(weightedOverall, cap.maximum) : weightedOverall, 1),
+    overall: cap ? Math.min(roundedOverall, cap.maximum) : roundedOverall,
     categories: categoryScores,
     ...(cap ? { cap } : {}),
   };

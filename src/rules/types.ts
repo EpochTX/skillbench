@@ -20,7 +20,7 @@ export function issue(
     ruleName: rule.name,
     category: rule.category,
     severity: details.severity ?? rule.defaultSeverity,
-    message: details.message,
+    message: redactPotentialSecrets(details.message),
     description: rule.description,
     path: context.document.relativePath,
     ...(details.line === undefined ? {} : { line: details.line }),

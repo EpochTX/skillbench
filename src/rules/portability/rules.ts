@@ -1,5 +1,6 @@
 import path from 'node:path';
 
+import { hasCursorActivationMetadata } from '../../adapters/shared.js';
 import type { Rule } from '../../core/types.js';
 import { issue } from '../types.js';
 
@@ -140,11 +141,7 @@ export const scopedMetadataRule: Rule = {
           }),
         ];
       }
-      if (
-        !('description' in metadata) &&
-        !('globs' in metadata) &&
-        !('alwaysApply' in metadata)
-      ) {
+      if (!hasCursorActivationMetadata(metadata)) {
         return [
           issue(this, context, {
             message: 'Cursor .mdc frontmatter does not declare activation metadata.',

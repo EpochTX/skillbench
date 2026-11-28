@@ -80,4 +80,30 @@ describe('calculateScore', () => {
     expect(score.overall).toBe(59.9);
     expect(score.cap).toMatchObject({ maximum: 59.9 });
   });
+
+  it('rejects all-zero, negative, or non-finite category weights instead of producing NaN', () => {
+    expect(() =>
+      calculateScore([], [], [], {
+        instruction: 0,
+        safety: 0,
+        efficiency: 0,
+        portability: 0,
+        maintainability: 0,
+      }),
+    ).toThrow(RangeError);
+
+    expect(() =>
+      calculateScore([], [], [], {
+        ...defaultScoreWeights,
+        safety: -5,
+      }),
+    ).toThrow(RangeError);
+
+    expect(() =>
+      calculateScore([], [], [], {
+        ...defaultScoreWeights,
+        instruction: Number.NaN,
+      }),
+    ).toThrow(RangeError);
+  });
 });

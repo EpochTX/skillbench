@@ -1,4 +1,5 @@
 import type { AnalysisReport, Issue, Severity } from '../core/types.js';
+import { redactPotentialSecrets } from '../utils/text.js';
 import type { Reporter } from './types.js';
 
 export class GitHubReporter implements Reporter {
@@ -18,16 +19,19 @@ export class GitHubReporter implements Reporter {
 
 function renderAnnotation(issue: Issue): string {
   const command = annotationCommand(issue.severity);
+  const hasValidLine = issue.line !== undefined && issue.line >= 1;
+  const hasValidEndLine =
+    hasValidLine && issue.endLine !== undefined && issue.endLine >= (issue.line ?? 1);
   const properties = [
     `file=${escapeProperty(issue.path)}`,
-    ...(issue.line ? [`line=${issue.line}`] : []),
-    ...(issue.endLine ? [`endLine=${issue.endLine}`] : []),
+    ...(hasValidLine ? [`line=${issue.line ?? 1}`] : []),
+    ...(hasValidEndLine ? [`endLine=${issue.endLine ?? 1}`] : []),
     `title=${escapeProperty(`SkillBench ${issue.ruleId}`)}`,
   ];
-  const message = issue.suggestion
+  const rawMessage = issue.suggestion
     ? `${issue.message} Remediation: ${issue.suggestion}`
     : issue.message;
-  return `::${command} ${properties.join(',')}::${escapeData(message)}`;
+  return `::${command} ${properties.join(',')}::${escapeData(redactPotentialSecrets(rawMessage))}`;
 }
 
 function annotationCommand(severity: Severity): 'notice' | 'warning' | 'error' {

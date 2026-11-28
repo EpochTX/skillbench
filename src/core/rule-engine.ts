@@ -2,6 +2,26 @@ import type { Issue, Rule, RuleContext } from './types.js';
 import { ConfigError } from '../config/loader.js';
 import type { ResolvedConfig } from '../config/schema.js';
 
+export interface RuleEngineResult {
+  issues: Issue[];
+  countsByContext: number[];
+}
+
+export function validateRuleConfig(
+  rules: readonly Rule[],
+  config: ResolvedConfig,
+): void {
+  const knownRuleIds = new Set(rules.map((rule) => rule.id));
+  const unknownRuleIds = Object.keys(config.rules).filter(
+    (ruleId) => !knownRuleIds.has(ruleId),
+  );
+  if (unknownRuleIds.length > 0) {
+    throw new ConfigError(
+      `Unknown SkillBench rule id${unknownRuleIds.length === 1 ? '' : 's'}: ${unknownRuleIds.join(', ')}`,
+    );
+  }
+}
+
 export class RuleEngine {
   constructor(
     private readonly rules: readonly Rule[],
@@ -9,23 +29,23 @@ export class RuleEngine {
   ) {}
 
   run(contexts: readonly RuleContext[]): Issue[] {
-    const knownRuleIds = new Set(this.rules.map((rule) => rule.id));
-    const unknownRuleIds = Object.keys(this.config.rules).filter(
-      (ruleId) => !knownRuleIds.has(ruleId),
-    );
-    if (unknownRuleIds.length > 0) {
-      throw new ConfigError(
-        `Unknown SkillBench rule id${unknownRuleIds.length === 1 ? '' : 's'}: ${unknownRuleIds.join(', ')}`,
-      );
-    }
+    return this.runDetailed(contexts).issues;
+  }
+
+  runDetailed(contexts: readonly RuleContext[]): RuleEngineResult {
+    validateRuleConfig(this.rules, this.config);
 
     const issues: Issue[] = [];
+    const countsByContext = new Array<number>(contexts.length).fill(0);
     for (const rule of this.rules) {
       const setting = this.config.rules[rule.id];
       if (setting === 'off') continue;
 
-      for (const context of contexts) {
+      contexts.forEach((context, contextIndex) => {
         const detected = rule.check(context);
+        if (detected.length === 0) return;
+        countsByContext[contextIndex] =
+          (countsByContext[contextIndex] ?? 0) + detected.length;
         issues.push(
           ...detected.map((entry) =>
             setting === undefined
@@ -36,10 +56,13 @@ export class RuleEngine {
                 },
           ),
         );
-      }
+      });
     }
 
-    return issues.sort(compareIssues);
+    return {
+      issues: issues.sort(compareIssues),
+      countsByContext,
+    };
   }
 }
 

@@ -206,6 +206,11 @@ function verifyInitAndBadge(directory: string, target: string): void {
 function verifyExitCodes(target: string): void {
   assertStatus(run('rules', 'SB999', '--no-color'), 2, 'unknown rule exit code');
   assertStatus(
+    run('scan', '--fail-on', 'invalid', '--no-color'),
+    2,
+    'invalid argument exit code',
+  );
+  assertStatus(
     run('scan', dangerousFixture, '--ci', '--fail-on', 'critical', '--no-color'),
     1,
     'policy failure exit code',

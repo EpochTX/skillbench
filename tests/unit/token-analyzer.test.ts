@@ -40,4 +40,18 @@ describe('TokenEfficiencyAnalyzer', () => {
       similarity: 1,
     });
   });
+
+  it('requires whole-word matches for English imperative prefixes in instructionDensity', () => {
+    const document = parseDocument(
+      '/repo/skill/SKILL.md',
+      [
+        'User documentation describes the runtime architecture.',
+        'Readme notes explain checkpoint history.',
+        'Run tests before merging.',
+      ].join('\n'),
+      '/repo',
+    );
+    const metrics = new TokenEfficiencyAnalyzer().analyze(document);
+    expect(metrics.instructionDensity).toBeCloseTo(1 / 3, 3);
+  });
 });

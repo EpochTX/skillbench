@@ -40,7 +40,9 @@ export function analyzeDocuments(
     document,
     tokens: tokenAnalyzer.analyze(document),
   }));
-  const issues = new RuleEngine(builtInRules, config).run(contexts);
+  const { issues, countsByContext } = new RuleEngine(builtInRules, config).runDetailed(
+    contexts,
+  );
   const compatibilityList = analyzeCompatibility(documents, builtInAdapters);
   const score = calculateScore(issues, builtInRules, compatibilityList, config.score);
   const summary: Record<Severity, number> = {
@@ -50,10 +52,6 @@ export function analyzeDocuments(
     critical: 0,
   };
   for (const entry of issues) summary[entry.severity] += 1;
-  const issueCounts = new Map<string, number>();
-  for (const issue of issues) {
-    issueCounts.set(issue.path, (issueCounts.get(issue.path) ?? 0) + 1);
-  }
 
   return {
     schemaVersion: SCHEMA_VERSION,
@@ -66,11 +64,11 @@ export function analyzeDocuments(
       compatibilityList.map((entry) => [entry.agentId, entry]),
     ),
     tokens: aggregateTokens(contexts.map((context) => context.tokens)),
-    files: contexts.map((context) => ({
+    files: contexts.map((context, index) => ({
       path: context.document.relativePath,
       kind: context.document.kind,
       tokens: context.tokens,
-      issueCount: issueCounts.get(context.document.relativePath) ?? 0,
+      issueCount: countsByContext[index] ?? 0,
     })),
   };
 }

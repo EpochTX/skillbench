@@ -28,6 +28,20 @@ function aggregate(
   adapter: AgentAdapter,
   results: readonly CompatibilityResult[],
 ): CompatibilityResult {
+  if (results.length === 0) {
+    return {
+      agentId: adapter.id,
+      agentName: adapter.name,
+      status: 'UNKNOWN',
+      confidence: 'low',
+      reasons: [
+        {
+          code: 'NO_DOCUMENTS',
+          message: 'No instruction documents were provided for compatibility analysis.',
+        },
+      ],
+    };
+  }
   if (results.length === 1 && results[0]) return results[0];
 
   const supported = results.filter((entry) => entry.status === 'SUPPORTED');

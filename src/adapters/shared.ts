@@ -28,7 +28,12 @@ export function portableSkillResult(
       path: document.relativePath,
     });
   } else {
-    if (typeof metadata.name !== 'string' || typeof metadata.description !== 'string') {
+    if (
+      typeof metadata.name !== 'string' ||
+      !metadata.name.trim() ||
+      typeof metadata.description !== 'string' ||
+      !metadata.description.trim()
+    ) {
       reasons.push({
         code: 'SKILL_REQUIRED_METADATA',
         message:
@@ -64,6 +69,22 @@ export function portableSkillResult(
           ]
         : reasons,
   };
+}
+
+export function hasCursorActivationMetadata(
+  metadata: Readonly<Record<string, unknown>> | undefined,
+): boolean {
+  if (!metadata) return false;
+  const hasDescription =
+    typeof metadata.description === 'string' && metadata.description.trim().length > 0;
+  const hasGlobs =
+    (typeof metadata.globs === 'string' && metadata.globs.trim().length > 0) ||
+    (Array.isArray(metadata.globs) &&
+      metadata.globs.some(
+        (entry) => typeof entry === 'string' && entry.trim().length > 0,
+      ));
+  const hasAlwaysApply = typeof metadata.alwaysApply === 'boolean';
+  return hasDescription || hasGlobs || hasAlwaysApply;
 }
 
 export function result(

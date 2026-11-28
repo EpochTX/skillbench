@@ -1,5 +1,6 @@
 import type { Rule } from '../../core/types.js';
 import { estimateTokens } from '../../core/token-analyzer.js';
+import { scanFencedBlocks } from '../../utils/markdown.js';
 import { countMatches } from '../../utils/text.js';
 import { issue } from '../types.js';
 
@@ -52,6 +53,10 @@ export const repeatedDirectiveRule: Rule = {
   },
 };
 
+const horizontalRuleLinePattern = /^[ \t]*(?:-{3,}|\*{3,}|_{3,})[ \t]*$/u;
+const emptyHeadingLinePattern = /^[ ]{0,3}#{1,6}[ \t]*(?:<!--.*?-->[ \t]*)?$/u;
+const decorativeEmojiPattern = /[✅❌⚠🚨🔥⭐💡🎯📌]/gu;
+
 export const markdownNoiseRule: Rule = {
   id: 'SB202',
   name: 'Excessive Markdown noise',
@@ -61,18 +66,19 @@ export const markdownNoiseRule: Rule = {
   defaultSeverity: 'warning',
   weight: 0.5,
   check(context) {
-    const horizontalRules = countMatches(
-      context.document.body,
-      /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/gmu,
-    );
-    const emptyHeadings = countMatches(
-      context.document.body,
-      /^#{1,6}\s*(?:<!--.*-->)?\s*$/gmu,
-    );
-    const decorativeEmoji = countMatches(
-      context.document.body,
-      /[✅❌⚠🚨🔥⭐💡🎯📌]/gu,
-    );
+    const bodyLines = context.document.lines.slice(context.document.bodyStartLine - 1);
+    const { fencedLines } = scanFencedBlocks(bodyLines, context.document.bodyStartLine);
+    let horizontalRules = 0;
+    let emptyHeadings = 0;
+    let decorativeEmoji = 0;
+
+    bodyLines.forEach((line, index) => {
+      if (fencedLines.has(context.document.bodyStartLine + index)) return;
+      if (horizontalRuleLinePattern.test(line)) horizontalRules += 1;
+      if (emptyHeadingLinePattern.test(line)) emptyHeadings += 1;
+      decorativeEmoji += countMatches(line, decorativeEmojiPattern);
+    });
+
     const noise = horizontalRules + emptyHeadings + Math.max(0, decorativeEmoji - 6);
     if (noise < 10) return [];
     return [
@@ -94,11 +100,10 @@ export const oversizedExamplesRule: Rule = {
   defaultSeverity: 'warning',
   weight: 0.7,
   check(context) {
-    const fencedBlocks = [
-      ...context.document.body.matchAll(/^```[^\n]*\n([\s\S]*?)^```\s*$/gmu),
-    ];
-    const exampleTokens = fencedBlocks.reduce(
-      (sum, match) => sum + estimateTokens(match[1] ?? ''),
+    const bodyLines = context.document.lines.slice(context.document.bodyStartLine - 1);
+    const { blocks } = scanFencedBlocks(bodyLines, context.document.bodyStartLine);
+    const exampleTokens = blocks.reduce(
+      (sum, block) => sum + estimateTokens(block.content),
       0,
     );
     const ratio = exampleTokens / Math.max(1, context.tokens.estimatedTokens);

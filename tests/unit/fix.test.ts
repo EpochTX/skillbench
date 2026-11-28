@@ -167,4 +167,99 @@ describe('safe fix planning', () => {
       await rm(directory, { recursive: true, force: true });
     }
   });
+
+  it('removes three consecutive duplicate paragraphs at EOF in a single pass', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skillbench-fix-triple-'));
+    const filePath = path.join(directory, 'SKILL.md');
+    const source = [
+      '---',
+      'name: safe-fix-triple',
+      'description: Verify single-pass removal of three consecutive duplicate paragraphs at EOF.',
+      '---',
+      '# Purpose',
+      '',
+      duplicateParagraph,
+      '',
+      duplicateParagraph,
+      '',
+      duplicateParagraph,
+      '',
+    ].join('\n');
+    try {
+      await writeFile(filePath, source, 'utf8');
+      const plan = await planSafeFixes(filePath);
+      expect(plan.fixes).toHaveLength(2);
+
+      const result = await applyFixPlan(plan);
+      expect(result.fixesApplied).toBe(2);
+      expect((await readFile(filePath, 'utf8')).split(duplicateParagraph)).toHaveLength(
+        2,
+      );
+
+      const secondPlan = await planSafeFixes(filePath);
+      expect(secondPlan.fixes).toEqual([]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+
+  it('protects nested 4-backtick fences, allows inline triple-backtick spans, and honors SB003: off', async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), 'skillbench-fix-4bt-'));
+    const nestedFencePath = path.join(directory, 'nested', 'SKILL.md');
+    const inlineCodePath = path.join(directory, 'inline', 'SKILL.md');
+    const configPath = path.join(directory, '.skillbench.yml');
+    try {
+      await mkdir(path.dirname(nestedFencePath), { recursive: true });
+      await mkdir(path.dirname(inlineCodePath), { recursive: true });
+
+      await writeFile(
+        nestedFencePath,
+        [
+          '---',
+          'name: nested',
+          'description: Verify 4-backtick outer fences are not closed by inner 3-backtick fences.',
+          '---',
+          '# Example',
+          '',
+          '````markdown',
+          '```bash',
+          'echo hi',
+          '```',
+          '',
+          duplicateParagraph,
+          '',
+          duplicateParagraph,
+          '````',
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      expect((await planSafeFixes(nestedFencePath)).fixes).toEqual([]);
+
+      await writeFile(
+        inlineCodePath,
+        [
+          '---',
+          'name: inline',
+          'description: Verify inline triple-backtick code does not mask later duplicates.',
+          '---',
+          '# Workflow',
+          '',
+          '```pnpm test``` must pass before release.',
+          '',
+          duplicateParagraph,
+          '',
+          duplicateParagraph,
+          '',
+        ].join('\n'),
+        'utf8',
+      );
+      expect((await planSafeFixes(inlineCodePath)).fixes).toHaveLength(1);
+
+      await writeFile(configPath, 'rules:\n  SB003: off\n', 'utf8');
+      expect((await planSafeFixes(inlineCodePath, { configPath })).fixes).toEqual([]);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 });

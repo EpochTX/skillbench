@@ -1,6 +1,7 @@
 import type { Rule } from '../../core/types.js';
 import { findDuplicateParagraphs } from '../../core/token-analyzer.js';
-import { countMatches, lexicalUnits, normalizeText } from '../../utils/text.js';
+import { scanFencedBlocks } from '../../utils/markdown.js';
+import { countMatches, normalizeText } from '../../utils/text.js';
 import { issue } from '../types.js';
 
 export const shortInstructionRule: Rule = {
@@ -12,7 +13,7 @@ export const shortInstructionRule: Rule = {
   defaultSeverity: 'warning',
   weight: 1,
   check(context) {
-    const units = lexicalUnits(context.document.body).length;
+    const units = context.tokens.words;
     const nonEmptyLines = context.document.body
       .split('\n')
       .filter((line) => line.trim()).length;
@@ -84,6 +85,9 @@ interface ConflictPattern {
   negative: RegExp;
 }
 
+const negatedModalPattern =
+  /(?:\b(?:do\s+not|don't|not|never)\s+(?:always|must|may)\b|(?:不要|不得|不必)\s*(?:始终|必须))/iu;
+
 const conflictPatterns: ConflictPattern[] = [
   {
     topic: 'asking for confirmation',
@@ -124,13 +128,22 @@ export const conflictingInstructionRule: Rule = {
   defaultSeverity: 'error',
   weight: 1.1,
   check(context) {
+    const { fencedLines } = scanFencedBlocks(context.document.lines, 1);
+    const bodyStartIndex = context.document.bodyStartLine - 1;
     const findings = [];
     for (const pattern of conflictPatterns) {
-      const positiveLine = context.document.lines.findIndex((line) =>
-        pattern.positive.test(line),
+      const positiveLine = context.document.lines.findIndex(
+        (line, index) =>
+          index >= bodyStartIndex &&
+          !fencedLines.has(index + 1) &&
+          !negatedModalPattern.test(line) &&
+          pattern.positive.test(line),
       );
-      const negativeLine = context.document.lines.findIndex((line) =>
-        pattern.negative.test(line),
+      const negativeLine = context.document.lines.findIndex(
+        (line, index) =>
+          index >= bodyStartIndex &&
+          !fencedLines.has(index + 1) &&
+          pattern.negative.test(line),
       );
       if (positiveLine === -1 || negativeLine === -1 || positiveLine === negativeLine) {
         continue;
@@ -161,7 +174,7 @@ export const vagueLanguageRule: Rule = {
     const pattern =
       /\b(?:maybe|try to|if possible|generally|probably|usually|perhaps|ideally)\b|(?:也许|尽量|如果可以|一般来说|大概|可能的话)/giu;
     const count = countMatches(context.document.body, pattern);
-    const density = count / Math.max(1, lexicalUnits(context.document.body).length);
+    const density = count / Math.max(1, context.tokens.words);
     if (count < 5 || (density < 0.018 && count < 10)) return [];
     return [
       issue(this, context, {

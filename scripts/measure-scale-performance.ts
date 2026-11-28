@@ -78,15 +78,24 @@ async function main(): Promise<void> {
 }
 
 async function generateRepository(root: string): Promise<number> {
-  let bytes = 0;
-  for (let index = 0; index < fileCount; index += 1) {
-    const directory = path.join(root, `package-${String(index + 1).padStart(3, '0')}`);
-    await mkdir(directory, { recursive: true });
-    const source = skillSource(index + 1);
-    bytes += Buffer.byteLength(source, 'utf8');
-    await writeFile(path.join(directory, 'SKILL.md'), source, 'utf8');
-  }
-  return bytes;
+  const sizes = new Array<number>(fileCount).fill(0);
+  let nextIndex = 0;
+  await Promise.all(
+    Array.from({ length: 16 }, async () => {
+      while (nextIndex < fileCount) {
+        const index = nextIndex++;
+        const directory = path.join(
+          root,
+          `package-${String(index + 1).padStart(3, '0')}`,
+        );
+        await mkdir(directory, { recursive: true });
+        const source = skillSource(index + 1);
+        sizes[index] = Buffer.byteLength(source, 'utf8');
+        await writeFile(path.join(directory, 'SKILL.md'), source, 'utf8');
+      }
+    }),
+  );
+  return sizes.reduce((sum, value) => sum + value, 0);
 }
 
 function skillSource(index: number): string {

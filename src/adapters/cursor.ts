@@ -1,6 +1,6 @@
 import type { AgentAdapter } from './types.js';
 import type { CompatibilityResult, ParsedDocument } from '../core/types.js';
-import { portableSkillResult, result } from './shared.js';
+import { hasCursorActivationMetadata, portableSkillResult, result } from './shared.js';
 
 export class CursorAdapter implements AgentAdapter {
   readonly id = 'cursor';
@@ -27,10 +27,7 @@ export class CursorAdapter implements AgentAdapter {
       );
     }
     if (document.kind === 'cursor-rule') {
-      const metadata = document.frontmatter;
-      const hasActivationMetadata =
-        metadata !== undefined &&
-        ('description' in metadata || 'globs' in metadata || 'alwaysApply' in metadata);
+      const hasActivationMetadata = hasCursorActivationMetadata(document.frontmatter);
       return result(
         document,
         this.id,

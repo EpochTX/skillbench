@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import YAML from 'yaml';
@@ -9,6 +9,10 @@ import { discoverDocuments } from '../parser/discovery.js';
 import { builtInRules } from '../rules/registry.js';
 import { analyzeDocuments } from './analyze.js';
 import type { AnalysisReport } from './types.js';
+
+const maxManifestBytes = 2 * 1024 * 1024;
+const maxYamlAliases = 25;
+const maxConcurrentCases = 8;
 
 const benchmarkCaseSchema = z
   .object({
@@ -79,25 +83,36 @@ export async function runRuleBenchmark(
   const manifest = await loadManifest(absoluteManifest);
   validateManifestSemantics(manifest);
   const manifestDirectory = path.dirname(absoluteManifest);
-  const caseResults: RuleBenchmarkCaseResult[] = [];
+  const caseResults = new Array<RuleBenchmarkCaseResult>(manifest.cases.length);
+  let nextIndex = 0;
 
-  for (const benchmarkCase of manifest.cases) {
-    const resolvedTarget = path.resolve(manifestDirectory, benchmarkCase.target);
-    const report = await analyzeBenchmarkTarget(benchmarkCase.id, resolvedTarget);
-    const expected = uniqueSorted(benchmarkCase.expectedRules);
-    const actual = uniqueSorted(report.issues.map((issue) => issue.ruleId));
-    const expectedSet = new Set(expected);
-    const actualSet = new Set(actual);
-    caseResults.push({
-      id: benchmarkCase.id,
-      target: normalizeReportPath(benchmarkCase.target),
-      expectedRules: expected,
-      actualRules: actual,
-      truePositives: expected.filter((ruleId) => actualSet.has(ruleId)),
-      falsePositives: actual.filter((ruleId) => !expectedSet.has(ruleId)),
-      falseNegatives: expected.filter((ruleId) => !actualSet.has(ruleId)),
-    });
-  }
+  await Promise.all(
+    Array.from(
+      { length: Math.min(maxConcurrentCases, manifest.cases.length) },
+      async () => {
+        while (nextIndex < manifest.cases.length) {
+          const index = nextIndex++;
+          const benchmarkCase = manifest.cases[index];
+          if (!benchmarkCase) continue;
+          const resolvedTarget = path.resolve(manifestDirectory, benchmarkCase.target);
+          const report = await analyzeBenchmarkTarget(benchmarkCase.id, resolvedTarget);
+          const expected = uniqueSorted(benchmarkCase.expectedRules);
+          const actual = uniqueSorted(report.issues.map((issue) => issue.ruleId));
+          const expectedSet = new Set(expected);
+          const actualSet = new Set(actual);
+          caseResults[index] = {
+            id: benchmarkCase.id,
+            target: normalizeReportPath(benchmarkCase.target),
+            expectedRules: expected,
+            actualRules: actual,
+            truePositives: expected.filter((ruleId) => actualSet.has(ruleId)),
+            falsePositives: actual.filter((ruleId) => !expectedSet.has(ruleId)),
+            falseNegatives: expected.filter((ruleId) => !actualSet.has(ruleId)),
+          };
+        }
+      },
+    ),
+  );
 
   const truePositives = sum(caseResults, (entry) => entry.truePositives.length);
   const falsePositives = sum(caseResults, (entry) => entry.falsePositives.length);
@@ -155,8 +170,19 @@ async function loadManifest(
   manifestPath: string,
 ): Promise<z.infer<typeof benchmarkManifestSchema>> {
   try {
-    const raw = await readFile(manifestPath, 'utf8');
-    const parsed: unknown = YAML.parse(raw);
+    const manifestStats = await lstat(manifestPath);
+    if (manifestStats.isSymbolicLink() || !manifestStats.isFile()) {
+      throw new BenchmarkError(
+        `Benchmark manifest must be a regular file at ${manifestPath}`,
+      );
+    }
+    if (manifestStats.size > maxManifestBytes) {
+      throw new BenchmarkError(
+        `Benchmark manifest exceeds the 2 MiB limit at ${manifestPath}`,
+      );
+    }
+    const raw = (await readFile(manifestPath, 'utf8')).replace(/^\uFEFF/u, '');
+    const parsed: unknown = YAML.parse(raw, { maxAliasCount: maxYamlAliases });
     return benchmarkManifestSchema.parse(parsed);
   } catch (error) {
     if (error instanceof ZodError) {

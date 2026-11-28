@@ -1,5 +1,10 @@
 import type { Paragraph, ParsedDocument, TokenMetrics } from './types.js';
-import { jaccard, lexicalUnits, ngrams, normalizeText } from '../utils/text.js';
+import {
+  jaccard,
+  lexicalUnits,
+  ngramsFromNormalized,
+  normalizeText,
+} from '../utils/text.js';
 
 export interface DuplicateMatch {
   original: Paragraph;
@@ -9,6 +14,12 @@ export interface DuplicateMatch {
 
 const cjkRegex =
   /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3040-\u30ff\uac00-\ud7af]/gu;
+const actionableLinePattern =
+  /^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:\b(?:always|never|must|should|use|run|check|create|write|read|return|avoid|ensure|ask|do|prefer|keep|when|if)\b|(?:使用|运行|检查|创建|编写|读取|返回|避免|确保|询问|必须|不要|始终|当))/iu;
+const duplicateCache = new WeakMap<
+  readonly Paragraph[],
+  { length: number; matches: DuplicateMatch[] }
+>();
 
 export class TokenEfficiencyAnalyzer {
   analyze(document: ParsedDocument): TokenMetrics {
@@ -20,9 +31,10 @@ export class TokenEfficiencyAnalyzer {
     const duplicatedParagraphs = new Set(
       duplicates.map((match) => match.duplicate.startLine),
     );
-    const duplicateTokens = document.paragraphs
+    const rawDuplicateTokens = document.paragraphs
       .filter((paragraph) => duplicatedParagraphs.has(paragraph.startLine))
       .reduce((sum, paragraph) => sum + estimateTokens(paragraph.text), 0);
+    const duplicateTokens = Math.min(estimatedTokens, rawDuplicateTokens);
     const redundancyRatio =
       estimatedTokens === 0 ? 0 : duplicateTokens / estimatedTokens;
 
@@ -52,6 +64,11 @@ export function estimateTokens(value: string): number {
 }
 
 export function findDuplicateParagraphs(paragraphs: Paragraph[]): DuplicateMatch[] {
+  const cached = duplicateCache.get(paragraphs);
+  if (cached?.length === paragraphs.length) {
+    return [...cached.matches];
+  }
+
   const matches: DuplicateMatch[] = [];
   const exactOriginals = new Map<string, Paragraph>();
   const nearCandidates: {
@@ -74,12 +91,16 @@ export function findDuplicateParagraphs(paragraphs: Paragraph[]): DuplicateMatch
 
     // Fuzzy comparisons remain capped to avoid quadratic work on long inputs.
     if (nearCandidates.length >= 500) continue;
-    const grams = ngrams(paragraph.text);
+    const grams = ngramsFromNormalized(normalized);
     for (const left of nearCandidates) {
       const lengthRatio =
         Math.min(left.normalized.length, normalized.length) /
         Math.max(left.normalized.length, normalized.length);
       if (lengthRatio < 0.72) continue;
+      const maxPossibleSimilarity =
+        Math.min(left.grams.size, grams.size) /
+        Math.max(1, Math.max(left.grams.size, grams.size));
+      if (maxPossibleSimilarity < 0.86) continue;
       const similarity = jaccard(left.grams, grams);
       if (similarity >= 0.86) {
         matches.push({
@@ -92,15 +113,15 @@ export function findDuplicateParagraphs(paragraphs: Paragraph[]): DuplicateMatch
     }
     nearCandidates.push({ paragraph, normalized, grams });
   }
-  return matches;
+
+  duplicateCache.set(paragraphs, { length: paragraphs.length, matches });
+  return [...matches];
 }
 
 function instructionDensity(value: string): number {
   const lines = value.split('\n').filter((line) => line.trim());
   if (lines.length === 0) return 0;
-  const actionablePattern =
-    /^\s*(?:[-*+]\s+|\d+[.)]\s+)?(?:always|never|must|should|use|run|check|create|write|read|return|avoid|ensure|ask|do|prefer|keep|when|if|使用|运行|检查|创建|编写|读取|返回|避免|确保|询问|必须|不要|始终|当)/iu;
-  const actionable = lines.filter((line) => actionablePattern.test(line)).length;
+  const actionable = lines.filter((line) => actionableLinePattern.test(line)).length;
   return round(actionable / lines.length, 4);
 }
 

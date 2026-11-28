@@ -1,16 +1,21 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { Command, InvalidArgumentError, Option } from 'commander';
+import { Command, CommanderError, InvalidArgumentError, Option } from 'commander';
 
 import { initializeConfig } from '../config/init.js';
 import { loadConfig } from '../config/loader.js';
-import { analyzeTarget } from '../core/analyze.js';
+import { analyzeDocuments, analyzeTarget } from '../core/analyze.js';
 import { runRuleBenchmark } from '../core/benchmark.js';
 import { compareReports } from '../core/compare.js';
-import { applyFixPlan, planSafeFixes } from '../core/fix.js';
+import {
+  applyFixPlan,
+  planSafeFixes,
+  planSafeFixesFromDocuments,
+} from '../core/fix.js';
 import type { AnalysisReport, Issue, Severity } from '../core/types.js';
 import { severities } from '../core/types.js';
+import { discoverDocuments } from '../parser/discovery.js';
 import { builtInRules } from '../rules/registry.js';
 import { renderBadge } from '../reporters/badge.js';
 import { renderRuleBenchmark } from '../reporters/benchmark.js';
@@ -263,12 +268,40 @@ export function createProgram(): Command {
 }
 
 export async function runCli(argv = process.argv): Promise<void> {
+  let commanderWroteError = false;
+  const program = createProgram();
+  configureCliExecution(program, (text) => {
+    commanderWroteError = true;
+    process.stderr.write(redactPotentialSecrets(text));
+  });
+
   try {
-    await createProgram().parseAsync(argv);
+    await program.parseAsync(argv);
   } catch (error) {
+    if (error instanceof CommanderError) {
+      if (error.exitCode === 0) return;
+      if (!commanderWroteError) {
+        process.stderr.write(
+          `SkillBench error: ${redactPotentialSecrets(error.message)}\n`,
+        );
+      }
+      process.exitCode = 2;
+      return;
+    }
     const message = error instanceof Error ? error.message : String(error);
     process.stderr.write(`SkillBench error: ${redactPotentialSecrets(message)}\n`);
     process.exitCode = 2;
+  }
+}
+
+function configureCliExecution(
+  command: Command,
+  writeErr: (text: string) => void,
+): void {
+  command.exitOverride();
+  command.configureOutput({ writeErr });
+  for (const subcommand of command.commands) {
+    configureCliExecution(subcommand, writeErr);
   }
 }
 
@@ -304,7 +337,11 @@ async function executeAnalysis(
     ...(options.config ? { configPath: options.config } : {}),
   });
   await emitOutput(renderView(report, options, view), options.output);
-  if (options.ci && shouldFailIssues(report.issues, options.failOn ?? 'critical')) {
+  const gatedIssues =
+    view === 'security'
+      ? report.issues.filter((entry) => entry.category === 'safety')
+      : report.issues;
+  if (options.ci && shouldFailIssues(gatedIssues, options.failOn ?? 'critical')) {
     process.exitCode = 1;
   }
 }
@@ -317,11 +354,7 @@ async function executeFix(target: string, options: FixOptions): Promise<void> {
     throw new InvalidArgumentError('--backup requires --write.');
   }
 
-  const analysisOptions = options.config ? { configPath: options.config } : {};
-  const [report, plan] = await Promise.all([
-    analyzeTarget(target, analysisOptions),
-    planSafeFixes(target, analysisOptions),
-  ]);
+  const { report, plan } = await analyzeAndPlanFixes(target, options.config);
 
   if (!options.write) {
     await emitOutput(renderFixView(report, plan, options), options.output);
@@ -329,10 +362,10 @@ async function executeFix(target: string, options: FixOptions): Promise<void> {
   }
 
   const result = await applyFixPlan(plan, { backup: options.backup ?? false });
-  const [updatedReport, remainingPlan] = await Promise.all([
-    analyzeTarget(target, analysisOptions),
-    planSafeFixes(target, analysisOptions),
-  ]);
+  const { report: updatedReport, plan: remainingPlan } = await analyzeAndPlanFixes(
+    target,
+    options.config,
+  );
 
   if (options.format === 'terminal') {
     await emitOutput(
@@ -342,6 +375,20 @@ async function executeFix(target: string, options: FixOptions): Promise<void> {
     return;
   }
   await emitOutput(renderMachineReport(updatedReport, options.format), options.output);
+}
+
+async function analyzeAndPlanFixes(
+  target: string,
+  configPath?: string,
+): Promise<{
+  report: AnalysisReport;
+  plan: Awaited<ReturnType<typeof planSafeFixes>>;
+}> {
+  const config = await loadConfig(target, configPath);
+  const documents = await discoverDocuments(target, config.ignore);
+  const report = analyzeDocuments(documents, path.resolve(target), config);
+  const plan = await planSafeFixesFromDocuments(documents, target, config);
+  return { report, plan };
 }
 
 function renderFixView(

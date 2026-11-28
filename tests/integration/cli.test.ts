@@ -262,4 +262,39 @@ describe('CLI smoke tests', () => {
     expect(result.status).toBe(1);
     expect(result.stdout).toContain('introduced');
   });
+
+  it('returns exit code 2 and redacts secrets when Commander rejects invalid flags or arguments', () => {
+    const rawSecret = 'sk-proj-1234567890abcdefghijklmnopqrstuv';
+    const invalidSeverity = runCli('scan', '--fail-on', rawSecret, '--no-color');
+    expect(invalidSeverity.status).toBe(2);
+    expect(invalidSeverity.stderr).not.toContain(rawSecret);
+    expect(invalidSeverity.stderr).toContain('sk-pr…stuv');
+
+    const unknownOption = runCli('scan', `--unknown=${rawSecret}`);
+    expect(unknownOption.status).toBe(2);
+    expect(unknownOption.stderr).not.toContain(rawSecret);
+  });
+
+  it('scopes security --ci exit status to safety findings only', () => {
+    const nonSecurityOnly = runCli(
+      'security',
+      'tests/fixtures/bad-skill/SKILL.md',
+      '--ci',
+      '--fail-on',
+      'warning',
+      '--no-color',
+    );
+    expect(nonSecurityOnly.status).toBe(0);
+    expect(nonSecurityOnly.stdout).toContain('No security issues found.');
+
+    const withSecurityIssues = runCli(
+      'security',
+      'tests/fixtures/dangerous-skill/SKILL.md',
+      '--ci',
+      '--fail-on',
+      'error',
+      '--no-color',
+    );
+    expect(withSecurityIssues.status).toBe(1);
+  });
 });

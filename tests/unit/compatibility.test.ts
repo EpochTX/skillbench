@@ -34,4 +34,30 @@ describe('compatibility adapters', () => {
     const results = analyzeCompatibility(documents, builtInAdapters);
     expect(results.every((entry) => entry.status === 'SUPPORTED')).toBe(true);
   });
+
+  it('reports UNKNOWN rather than UNSUPPORTED when no documents are provided', () => {
+    const results = analyzeCompatibility([], builtInAdapters);
+    expect(results).toHaveLength(5);
+    expect(results.every((entry) => entry.status === 'UNKNOWN')).toBe(true);
+  });
+
+  it('marks blank Skill metadata and null Cursor MDC activation fields as PARTIAL', () => {
+    const blankSkill = parseDocument(
+      '/repo/blank/SKILL.md',
+      '---\nname: "   "\ndescription: ""\n---\n\n# Task\n\nDo work.',
+      '/repo',
+    );
+    expect(
+      analyzeCompatibility([blankSkill], builtInAdapters).every(
+        (entry) => entry.status === 'PARTIAL',
+      ),
+    ).toBe(true);
+
+    const nullMdc = parseDocument(
+      '/repo/.cursor/rules/empty.mdc',
+      '---\ndescription:\nglobs:\nalwaysApply:\n---\n\nUse strict types.',
+      '/repo',
+    );
+    expect(new CursorAdapter().analyze(nullMdc).status).toBe('PARTIAL');
+  });
 });

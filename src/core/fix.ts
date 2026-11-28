@@ -4,7 +4,11 @@ import { access, copyFile, lstat, open, readFile, rename, rm } from 'node:fs/pro
 import path from 'node:path';
 
 import { loadConfig } from '../config/loader.js';
+import type { ResolvedConfig } from '../config/schema.js';
 import { discoverDocuments } from '../parser/discovery.js';
+import { builtInRules } from '../rules/registry.js';
+import { scanFencedBlocks } from '../utils/markdown.js';
+import { validateRuleConfig } from './rule-engine.js';
 import type { Paragraph, ParsedDocument } from './types.js';
 import { findDuplicateParagraphs } from './token-analyzer.js';
 
@@ -65,9 +69,23 @@ export async function planSafeFixes(
   options: PlanFixOptions = {},
 ): Promise<FixPlan> {
   const config = await loadConfig(target, options.configPath);
+  validateRuleConfig(builtInRules, config);
   const documents = await discoverDocuments(target, config.ignore);
-  const files: FileFixPlan[] = [];
+  return planSafeFixesFromDocuments(documents, target, config);
+}
 
+export async function planSafeFixesFromDocuments(
+  documents: readonly ParsedDocument[],
+  target: string,
+  config: ResolvedConfig,
+): Promise<FixPlan> {
+  validateRuleConfig(builtInRules, config);
+  const resolvedTarget = path.resolve(target);
+  if (config.rules.SB003 === 'off') {
+    return { target: resolvedTarget, files: [], fixes: [] };
+  }
+
+  const files: FileFixPlan[] = [];
   for (const document of documents) {
     const planned = planDocumentFixes(document);
     if (planned.fixes.length === 0) continue;
@@ -83,7 +101,7 @@ export async function planSafeFixes(
   }
 
   return {
-    target: path.resolve(target),
+    target: resolvedTarget,
     files,
     fixes: files.flatMap((file) => file.fixes),
   };
@@ -294,7 +312,7 @@ function planDocumentFixes(document: ParsedDocument): {
   fixes: SafeFix[];
   removeLines: Set<number>;
 } {
-  const fencedLines = findFencedLines(document.lines);
+  const { fencedLines } = scanFencedBlocks(document.lines, 1);
   const removeLines = new Set<number>();
   const fixes: SafeFix[] = [];
 
@@ -302,7 +320,7 @@ function planDocumentFixes(document: ParsedDocument): {
     if (match.similarity !== 1) continue;
     if (!isPlainProse(match.duplicate, fencedLines)) continue;
 
-    const lines = deletionLines(document, match.duplicate);
+    const lines = deletionLines(document, match.duplicate, removeLines);
     if (lines.some((line) => removeLines.has(line))) continue;
     for (const line of lines) removeLines.add(line);
     fixes.push({
@@ -318,16 +336,30 @@ function planDocumentFixes(document: ParsedDocument): {
   return { fixes, removeLines };
 }
 
-function deletionLines(document: ParsedDocument, paragraph: Paragraph): number[] {
+function deletionLines(
+  document: ParsedDocument,
+  paragraph: Paragraph,
+  alreadyRemoved: ReadonlySet<number>,
+): number[] {
   let start = paragraph.startLine;
   let end = paragraph.endLine;
-  const nextLine = document.lines[end];
-  const previousLine = document.lines[start - 2];
+  const previousLineNumber = start - 1;
+  const nextLineNumber = end + 1;
+  const previousLine = document.lines[previousLineNumber - 1];
+  const nextLine = document.lines[nextLineNumber - 1];
 
-  if (end < document.lines.length - 1 && nextLine?.trim() === '') {
-    end += 1;
-  } else if (start > 1 && previousLine?.trim() === '') {
-    start -= 1;
+  if (
+    previousLineNumber >= document.bodyStartLine &&
+    previousLine?.trim() === '' &&
+    !alreadyRemoved.has(previousLineNumber)
+  ) {
+    start = previousLineNumber;
+  } else if (
+    nextLineNumber < document.lines.length &&
+    nextLine?.trim() === '' &&
+    !alreadyRemoved.has(nextLineNumber)
+  ) {
+    end = nextLineNumber;
   }
 
   return Array.from({ length: end - start + 1 }, (_, index) => start + index);
@@ -343,23 +375,6 @@ function isPlainProse(paragraph: Paragraph, fencedLines: ReadonlySet<number>): b
     if (/^(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>|<|\|)/u.test(trimmed)) return false;
     return !/^(`{3,}|~{3,})/u.test(trimmed);
   });
-}
-
-function findFencedLines(lines: readonly string[]): Set<number> {
-  const fenced = new Set<number>();
-  let active: '`' | '~' | undefined;
-
-  lines.forEach((line, index) => {
-    const match = /^\s*(`{3,}|~{3,})/u.exec(line);
-    const marker = match?.[1]?.[0] as '`' | '~' | undefined;
-    if (active) fenced.add(index + 1);
-    if (!marker) return;
-    fenced.add(index + 1);
-    if (!active) active = marker;
-    else if (active === marker) active = undefined;
-  });
-
-  return fenced;
 }
 
 function hash(value: string): string {

@@ -1,15 +1,16 @@
 import type { AnalysisReport } from '../core/types.js';
 
 export function renderBadge(report: AnalysisReport): string {
-  const score = report.score.overall.toFixed(1);
+  const clamped = Math.max(0, Math.min(100, report.score.overall));
+  const score = clamped.toFixed(1);
   const color =
-    report.score.overall >= 90
+    clamped >= 90
       ? 'brightgreen'
-      : report.score.overall >= 75
+      : clamped >= 75
         ? 'yellow'
-        : report.score.overall >= 60
+        : clamped >= 60
           ? 'orange'
           : 'red';
-  const message = encodeURIComponent(`${score}/100`).replace(/%2F/giu, '%2F');
+  const message = encodeURIComponent(`${score}/100`);
   return `![SkillBench Score](https://img.shields.io/badge/SkillBench-${message}-${color})`;
 }

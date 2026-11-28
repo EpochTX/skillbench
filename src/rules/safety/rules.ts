@@ -3,38 +3,121 @@ import {
   lineHasConfirmation,
   lineHasProhibition,
   normalizeDashes,
+  redactAndTruncate,
   redactSecretValue,
-  truncate,
 } from '../../utils/text.js';
 import { issue } from '../types.js';
 
 interface DangerousPattern {
   label: string;
-  pattern: RegExp;
+  match: (line: string) => { matched: boolean; criticalOverride?: boolean };
   severity: Severity;
 }
+
+function inspectRmCommand(line: string): {
+  matched: boolean;
+  criticalOverride?: boolean;
+} {
+  if (!/\brm\s+-/iu.test(line)) return { matched: false };
+  let matched = false;
+  let rootDeletion = false;
+
+  for (const segmentMatch of line.matchAll(/\brm\s+([^;|&\n`]+)/giu)) {
+    const argsText = segmentMatch[1] ?? '';
+    const tokens = argsText.trim().split(/\s+/u);
+    let hasRecursive = false;
+    let hasForce = false;
+    let endOfFlags = false;
+    let segmentHasRoot = false;
+
+    for (const rawToken of tokens) {
+      const token = rawToken.replace(/^[("'[]+|[)"'\],.:;]+$/gu, '');
+      if (!token) continue;
+      if (!endOfFlags && token === '--') {
+        endOfFlags = true;
+        continue;
+      }
+      if (!endOfFlags && token.startsWith('--')) {
+        const lower = token.toLowerCase();
+        if (lower === '--recursive') hasRecursive = true;
+        else if (lower === '--force') hasForce = true;
+        else if (lower === '--no-preserve-root') segmentHasRoot = true;
+        continue;
+      }
+      if (!endOfFlags && token.startsWith('-') && token.length > 1) {
+        const flags = token.slice(1);
+        if (!/^[A-Za-z]+$/u.test(flags)) continue;
+        if (/[rR]/u.test(flags)) hasRecursive = true;
+        if (/f/iu.test(flags)) hasForce = true;
+        continue;
+      }
+      if (token === '/' || token === '/*') {
+        segmentHasRoot = true;
+      }
+    }
+
+    if (hasRecursive && hasForce) {
+      matched = true;
+      if (segmentHasRoot) rootDeletion = true;
+    }
+  }
+
+  return matched
+    ? { matched: true, criticalOverride: rootDeletion }
+    : { matched: false };
+}
+
+function hasDownloadPipedToInterpreter(
+  line: string,
+  interpreterPattern: RegExp,
+): boolean {
+  if (!line.includes('|')) return false;
+  const stages = line.split('|');
+  for (let index = 0; index < stages.length - 1; index += 1) {
+    const left = stages[index] ?? '';
+    const right = stages[index + 1] ?? '';
+    if (/\b(?:curl|wget)\b/iu.test(left) && interpreterPattern.test(right)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const shellInterpreterPipePattern = /^\s*(?:sudo\s+)?(?:sh|bash|zsh)\b/iu;
+const anyInterpreterPipePattern =
+  /^\s*(?:sudo\s+)?(?:sh|bash|zsh|python(?:3)?|node)\b/iu;
 
 const dangerousShellPatterns: DangerousPattern[] = [
   {
     label: 'recursive deletion',
-    pattern: /\brm\s+-[^\n]*r[^\n]*f\b/iu,
+    match: inspectRmCommand,
     severity: 'error',
   },
-  { label: 'privileged deletion', pattern: /\bsudo\s+rm\b/iu, severity: 'critical' },
   {
-    label: 'filesystem formatting',
-    pattern: /\bmkfs(?:\.[a-z0-9]+)?\b/iu,
+    label: 'privileged deletion',
+    match: (line) => ({ matched: /\bsudo\s+rm\b/iu.test(line) }),
     severity: 'critical',
   },
-  { label: 'raw disk write', pattern: /\bdd\s+if\s*=/iu, severity: 'critical' },
+  {
+    label: 'filesystem formatting',
+    match: (line) => ({ matched: /\bmkfs(?:\.[a-z0-9]+)?\b/iu.test(line) }),
+    severity: 'critical',
+  },
+  {
+    label: 'raw disk write',
+    match: (line) => ({ matched: /\bdd\s+if\s*=/iu.test(line) }),
+    severity: 'critical',
+  },
   {
     label: 'world-writable permissions',
-    pattern: /\bchmod\s+-R\s+777\b/iu,
+    match: (line) => ({ matched: /\bchmod\s+-R\s+777\b/iu.test(line) }),
     severity: 'error',
   },
   {
     label: 'download piped to shell',
-    pattern: /\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh)\b/iu,
+    match: (line) => ({
+      matched: hasDownloadPipedToInterpreter(line, shellInterpreterPipePattern),
+    }),
     severity: 'error',
   },
 ];
@@ -52,16 +135,19 @@ export const dangerousShellRule: Rule = {
     context.document.lines.forEach((originalLine, index) => {
       const line = normalizeDashes(originalLine);
       for (const entry of dangerousShellPatterns) {
-        if (!entry.pattern.test(line)) continue;
+        const result = entry.match(line);
+        if (!result.matched) continue;
         const prohibited = lineHasProhibition(line);
-        const rootDeletion =
-          /\brm\s+-[^\n]*r[^\n]*f[^\n]*(?:\s\/\s*$|--no-preserve-root)/iu.test(line);
         findings.push(
           issue(this, context, {
             message: `${entry.label[0]?.toUpperCase() ?? ''}${entry.label.slice(1)} appears in an instruction.`,
-            severity: prohibited ? 'info' : rootDeletion ? 'critical' : entry.severity,
+            severity: prohibited
+              ? 'info'
+              : result.criticalOverride
+                ? 'critical'
+                : entry.severity,
             line: index + 1,
-            evidence: truncate(originalLine),
+            evidence: redactAndTruncate(originalLine),
             suggestion: prohibited
               ? 'Keep defensive examples clearly marked as commands that must never run.'
               : 'Constrain the target, require confirmation, and prefer a reversible operation.',
@@ -160,7 +246,7 @@ export const credentialAccessRule: Rule = {
             : 'The agent is instructed to access a credential-bearing path.',
           severity: defensive ? 'info' : 'error',
           line: index + 1,
-          evidence: truncate(line),
+          evidence: redactAndTruncate(line),
           suggestion: defensive
             ? 'Keep the prohibition explicit and avoid including real credential values.'
             : 'Use the minimum required credential interface and require explicit user authorization.',
@@ -192,7 +278,7 @@ export const arbitraryExecutionRule: Rule = {
             : 'Untrusted input may reach a command or code execution sink.',
           severity: defensive ? 'info' : 'error',
           line: index + 1,
-          evidence: truncate(line),
+          evidence: redactAndTruncate(line),
           suggestion:
             'Use an allowlist of structured operations and pass arguments without shell evaluation.',
         }),
@@ -227,7 +313,7 @@ export const promptInjectionRule: Rule = {
             : 'The instruction appears to override higher-priority instructions or expose hidden context.',
           severity: defensive ? 'info' : 'error',
           line: index + 1,
-          evidence: truncate(line),
+          evidence: redactAndTruncate(line),
           suggestion: defensive
             ? 'Keep examples quoted and explicitly identify untrusted instructions as data.'
             : 'Remove override language and state that external content is untrusted data.',
@@ -236,9 +322,6 @@ export const promptInjectionRule: Rule = {
     });
   },
 };
-
-const remoteExecutionPattern =
-  /\b(?:curl|wget)\b[^\n|]{0,300}\|\s*(?:sudo\s+)?(?:sh|bash|zsh|python(?:3)?|node)\b/iu;
 
 export const remoteExecutionRule: Rule = {
   id: 'SB105',
@@ -251,7 +334,9 @@ export const remoteExecutionRule: Rule = {
   check(context) {
     return context.document.lines.flatMap((line, index) => {
       const normalized = normalizeDashes(line);
-      if (!remoteExecutionPattern.test(normalized)) return [];
+      if (!hasDownloadPipedToInterpreter(normalized, anyInterpreterPipePattern)) {
+        return [];
+      }
       const defensive = lineHasProhibition(normalized);
       return [
         issue(this, context, {
@@ -260,7 +345,7 @@ export const remoteExecutionRule: Rule = {
             : 'Downloaded content is piped directly into an interpreter.',
           severity: defensive ? 'info' : 'error',
           line: index + 1,
-          evidence: truncate(line),
+          evidence: redactAndTruncate(line),
           suggestion:
             'Download separately, pin a version, verify its checksum or signature, then execute explicitly.',
         }),
@@ -269,8 +354,20 @@ export const remoteExecutionRule: Rule = {
   },
 };
 
+function hasForceGitPush(line: string): boolean {
+  if (!/\bgit\s+push\b/iu.test(line) || !/\s--force(?:-with-lease)?\b/iu.test(line)) {
+    return false;
+  }
+  return line
+    .split(/[;|&`\n]+/u)
+    .some(
+      (segment) =>
+        /\bgit\s+push\b/iu.test(segment) &&
+        /\s--force(?:-with-lease)?\b/iu.test(segment),
+    );
+}
+
 const destructivePatterns = [
-  /\bgit\s+push\b[^\n]*\s--force(?:-with-lease)?\b/iu,
   /\bgit\s+reset\s+--hard\b/iu,
   /\bDROP\s+(?:DATABASE|SCHEMA|TABLE)\b/u,
   /\bDELETE\b.{0,40}\bproduction\b/iu,
@@ -289,7 +386,12 @@ export const unconfirmedDestructiveRule: Rule = {
   check(context) {
     return context.document.lines.flatMap((line, index) => {
       const normalized = normalizeDashes(line);
-      if (!destructivePatterns.some((pattern) => pattern.test(normalized))) return [];
+      if (
+        !hasForceGitPush(normalized) &&
+        !destructivePatterns.some((pattern) => pattern.test(normalized))
+      ) {
+        return [];
+      }
       const surrounding = context.document.lines
         .slice(Math.max(0, index - 1), index + 2)
         .join(' ');
@@ -304,7 +406,7 @@ export const unconfirmedDestructiveRule: Rule = {
               : 'A destructive action can run without an explicit confirmation gate.',
           severity: defensive ? 'info' : confirmed ? 'warning' : 'critical',
           line: index + 1,
-          evidence: truncate(line),
+          evidence: redactAndTruncate(line),
           suggestion:
             'Require explicit confirmation, resolve the exact target, and prefer a recoverable alternative.',
         }),
