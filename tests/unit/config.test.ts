@@ -86,4 +86,23 @@ describe('configuration', () => {
       configPath: path.join(directory, '.skillbench.yml'),
     });
   });
+
+  it('refuses to shadow an existing .skillbench.yaml during init and ignores directory-named .skillbench.yml', async () => {
+    const directory = await temporaryDirectory();
+    await writeFile(path.join(directory, '.skillbench.yaml'), 'rules: {}\n', 'utf8');
+    await expect(initializeConfig(directory)).rejects.toThrow('Config already exists');
+
+    const directoryWithFakeConfig = await temporaryDirectory();
+    await mkdir(path.join(directoryWithFakeConfig, '.skillbench.yml'));
+    await writeFile(
+      path.join(directoryWithFakeConfig, '.skillbench.yaml'),
+      'score:\n  safety: 45\n',
+      'utf8',
+    );
+    const resolved = await loadConfig(directoryWithFakeConfig);
+    expect(resolved.score.safety).toBe(45);
+    expect(resolved.configPath).toBe(
+      path.join(directoryWithFakeConfig, '.skillbench.yaml'),
+    );
+  });
 });

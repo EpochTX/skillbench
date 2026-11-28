@@ -9,8 +9,10 @@ import type {
   ParsedDocument,
   Section,
 } from '../core/types.js';
+import { parseAtxHeading, scanFencedBlocks } from '../utils/markdown.js';
 
 const frontmatterSchema = z.record(z.string(), z.unknown());
+const maxYamlAliases = 25;
 
 export class DocumentParseError extends Error {
   override readonly name = 'DocumentParseError';
@@ -32,9 +34,9 @@ export function detectDocumentKind(filePath: string): DocumentKind {
   if (baseName === 'CLAUDE.md') return 'claude';
   if (baseName === 'GEMINI.md') return 'gemini';
   if (baseName === '.cursorrules') return 'cursor-legacy';
-  if (/\/.cursor\/rules\/.+\.mdc$/u.test(`/${normalized}`)) return 'cursor-rule';
+  if (/\/\.cursor\/rules\/.+\.mdc$/u.test(`/${normalized}`)) return 'cursor-rule';
   if (`/${normalized}`.endsWith('/.github/copilot-instructions.md')) return 'copilot';
-  if (/\/.github\/instructions\/.+\.instructions\.md$/u.test(`/${normalized}`)) {
+  if (/\/\.github\/instructions\/.+\.instructions\.md$/u.test(`/${normalized}`)) {
     return 'copilot-path';
   }
   return 'markdown';
@@ -45,7 +47,7 @@ export function parseDocument(
   content: string,
   root = path.dirname(filePath),
 ): ParsedDocument {
-  const normalizedContent = content.replace(/\r\n?/gu, '\n');
+  const normalizedContent = content.replace(/^\uFEFF/u, '').replace(/\r\n?/gu, '\n');
   const lines = normalizedContent.split('\n');
   const frontmatterResult = parseFrontmatter(lines, filePath);
   const bodyLines = lines.slice(frontmatterResult.bodyStartIndex);
@@ -80,16 +82,18 @@ interface FrontmatterResult {
 }
 
 function parseFrontmatter(lines: string[], filePath: string): FrontmatterResult {
-  if (lines[0]?.trim() !== '---') return { bodyStartIndex: 0 };
+  if (!/^---[ \t]*$/u.test(lines[0] ?? '')) return { bodyStartIndex: 0 };
   const closingIndex = lines.findIndex(
-    (line, index) => index > 0 && line.trim() === '---',
+    (line, index) => index > 0 && /^(?:---|\.\.\.)[ \t]*$/u.test(line),
   );
   if (closingIndex === -1) {
     throw new DocumentParseError('Unclosed YAML frontmatter', filePath);
   }
 
   try {
-    const value: unknown = YAML.parse(lines.slice(1, closingIndex).join('\n'));
+    const value: unknown = YAML.parse(lines.slice(1, closingIndex).join('\n'), {
+      maxAliasCount: maxYamlAliases,
+    });
     const frontmatter = frontmatterSchema.parse(value ?? {});
     return {
       frontmatter,
@@ -130,14 +134,16 @@ function parseParagraphs(lines: string[], startLine: number): Paragraph[] {
 }
 
 function parseSections(lines: string[], startLine: number): Section[] {
+  const { fencedLines } = scanFencedBlocks(lines, startLine);
   const headings = lines.flatMap((line, index) => {
-    const match = /^(#{1,6})\s+(.+?)\s*#*$/u.exec(line);
-    return match
+    if (fencedLines.has(startLine + index)) return [];
+    const parsed = parseAtxHeading(line);
+    return parsed
       ? [
           {
             index,
-            depth: match[1]?.length ?? 1,
-            title: match[2]?.trim() ?? '',
+            depth: parsed.depth,
+            title: parsed.title,
           },
         ]
       : [];

@@ -29,14 +29,30 @@ export async function initializeConfig(directory = process.cwd()): Promise<strin
 
   await mkdir(resolvedDirectory, { recursive: true });
 
-  try {
-    await access(configPath, constants.F_OK);
-    throw new Error(`Config already exists: ${configPath}`);
-  } catch (error) {
-    if (error instanceof Error && error.message.startsWith('Config already exists')) {
-      throw error;
+  for (const name of ['.skillbench.yml', '.skillbench.yaml']) {
+    const existingPath = path.join(resolvedDirectory, name);
+    try {
+      await access(existingPath, constants.F_OK);
+      throw new Error(`Config already exists: ${existingPath}`);
+    } catch (error) {
+      if (error instanceof Error && error.message.startsWith('Config already exists')) {
+        throw error;
+      }
     }
   }
-  await writeFile(configPath, defaultConfigSource, { encoding: 'utf8', flag: 'wx' });
+
+  try {
+    await writeFile(configPath, defaultConfigSource, { encoding: 'utf8', flag: 'wx' });
+  } catch (error) {
+    if (
+      error &&
+      typeof error === 'object' &&
+      'code' in error &&
+      error.code === 'EEXIST'
+    ) {
+      throw new Error(`Config already exists: ${configPath}`);
+    }
+    throw error;
+  }
   return configPath;
 }
